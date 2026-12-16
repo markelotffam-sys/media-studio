@@ -1,0 +1,3 @@
+recursive-include skills *.md *.json *.html *.pp3
+recursive-include tests *.py
+include src/media_studio/video/review.html

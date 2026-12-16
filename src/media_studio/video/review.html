@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src 'self' file:">
+<title>本地审片 · Media Studio</title>
+<style>
+:root{color-scheme:dark;--bg:#101517;--panel:#182024;--line:#354145;--muted:#afbec3;--mint:#a9eccd;--cut:#ffcb89}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#f1f6f5;font:15px/1.6 system-ui,"Microsoft YaHei UI",sans-serif}
+main{max-width:1480px;margin:auto;padding:24px 4vw 64px}
+header,.bar,.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{padding:4px 0 22px;border-bottom:1px solid var(--line);margin-bottom:24px}
+h1,h2,p{margin:0} h1{font-size:27px;letter-spacing:.04em} h2{font-size:17px}
+small,.note{color:var(--muted);font-size:13px} .note{margin-top:10px}
+code,time,.number{font:14px/1.65 Consolas,monospace;font-variant-numeric:tabular-nums}
+code,.number,a{color:var(--mint)}
+button,select{background:#233035;color:inherit;border:1px solid #445359;border-radius:7px;cursor:pointer;padding:6px 11px;font:inherit}
+button:hover,button:focus-visible,select:focus-visible{border-color:var(--mint);color:var(--mint)}
+button.primary{background:var(--mint);color:#10251e;font-weight:700;padding:9px 18px}
+input{accent-color:var(--mint);width:18px;height:18px;margin:0}
+label{display:flex;align-items:center;gap:7px;cursor:pointer}
+.layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(350px,1fr);gap:32px}
+.viewer{position:sticky;top:20px;align-self:start;min-width:0}
+video{display:block;width:100%;max-height:58vh;background:black;border-radius:9px}
+.bar{justify-content:flex-start;margin:13px 0;font-size:14px}
+#clock{margin-left:auto}#status{font-weight:600}
+#segments{margin-top:12px;border-top:1px solid var(--line)}
+article{padding:16px 14px;border-bottom:1px solid var(--line);border-left:3px solid transparent}
+article.playing{border-left-color:var(--mint);background:var(--panel)}
+article .bar{margin:9px 0 0}article .name{overflow-wrap:anywhere;margin:6px 0;font-size:14px}
+article a,article button{font-size:13px}article a{color:var(--cut);text-underline-offset:3px}
+.cut{color:var(--cut)}.confirmed{color:var(--mint)}
+#progress{height:4px;background:var(--line);border-radius:4px;overflow:hidden}
+#progress div{height:100%;background:var(--mint);transition:width .2s}
+#hint{color:var(--mint);min-height:1.6em}
+@media(max-width:860px){
+  main{padding:18px 16px 40px}.layout{display:block}.viewer{position:static;margin-bottom:22px}
+  video{max-height:50vh}.bar{gap:7px}#clock{margin-left:0}header{margin-bottom:16px}
+}
+</style>
+<main>
+<header>
+  <div><small>MEDIA STUDIO　/　本地审片</small><h1>剪辑确认单</h1></div>
+  <div class="row"><span id="status" aria-live="polite"></span><button id="export" class="primary">导出确认 JSON</button></div>
+</header>
+<div class="layout">
+<section class="viewer">
+  <video id="movie" controls playsinline preload="metadata" src="review.preview.mp4"></video>
+  <div class="bar">
+    <button id="all">从头连播</button><button id="back">−5 秒</button><button id="next">+5 秒</button>
+    <select id="speed" aria-label="播放速度"><option value=".5">0.5×</option><option selected value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+    <time id="clock"></time>
+  </div>
+  <div id="settings" class="bar"></div>
+  <p id="format"></p>
+  <p class="note">预览使用同一版剪辑与隐私设置。拼接点可从前两秒开始复看。原始代理未经遮挡或消音，仅供本机核对。</p>
+  <p class="note">勾选代表同意该项保留或剪去。可分次导出，用 review-page --selection 导入后再关闭页面。导入不会改动剪辑清单或导出成片。</p>
+  <p class="note">清单指纹　<code id="hash"></code></p>
+  <p id="hint" role="status"></p>
+</section>
+<section>
+  <div class="row"><h2>原片区间与剪辑决定</h2><label><input type="checkbox" id="remaining">只看待确认</label></div>
+  <div id="progress"><div></div></div>
+  <div id="segments"></div>
+</section>
+</div>
+</main>
+<script id="review-data" type="application/json"><!--REVIEW_DATA--></script>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const data = JSON.parse(el('review-data').textContent), state = data.state, movie = el('movie');
+const rows = [];
+let stopAt = null;
+function time(seconds){
+  const ms = Math.round(seconds * 1000);
+  return String(Math.floor(ms/60000)).padStart(2,'0') + ':' +
+    (ms%60000/1000).toFixed(3).padStart(6,'0');
+}
+function node(parent, tag, text, cls){
+  const item = document.createElement(tag);
+  if(text) item.textContent = text;
+  if(cls) item.className = cls;
+  parent.appendChild(item);
+  return item;
+}
+function link(parent, text, url){
+  const a = node(parent,'a',text);
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+}
+function play(from, until = null){
+  stopAt = until;
+  movie.currentTime = Math.max(0,from);
+  movie.play().catch(()=>{el('hint').textContent='请保留预览文件和页面的相对位置，并点击播放器重试。'});
+}
+function jump(parent, text, from, until){
+  node(parent,'button',text).onclick = ()=>play(from,until);
+}
+function update(){
+  state.confirmed = [];
+  state.pending = [];
+  for(const {box,article,segment,label} of rows){
+    (box.checked ? state.confirmed : state.pending).push(segment.id);
+    label.className = box.checked ? 'confirmed' : '';
+    article.hidden = el('remaining').checked && box.checked;
+  }
+  el('status').textContent = '已确认 ' + state.confirmed.length + ' / ' + rows.length;
+  el('progress').firstElementChild.style.width = 100*state.confirmed.length/rows.length + '%';
+  el('hint').textContent = '';
+}
+let sequence = 0;
+for(const segment of state.segments){
+  const s = segment, article = node(el('segments'),'article');
+  const head = node(article,'div',null,'row');
+  node(head,'span',s.id + (s.keep ? '　保留' : '　剪去'),s.keep ? 'number' : 'number cut');
+  const label = node(head,'label'), box = node(label,'input');
+  box.type = 'checkbox';
+  box.checked = state.confirmed.includes(s.id);
+  box.onchange = update;
+  node(label,'span','确认');
+  node(article,'p',s.file,'name');
+  node(article,'time',time(s.start) + ' – ' + time(s.end));
+  const bar = node(article,'div',null,'bar');
+  if(s.keep){
+    jump(bar,'看片段 · ' + time(s.at),s.at,s.until);
+    if(sequence++ > 0){
+      jump(bar,s.overlap ? '叠化 ' + s.overlap.toFixed(3) + ' 秒' : '硬切',s.at-2,s.at+s.overlap+2);
+    }
+    for(const [a,b,name] of s.marks){
+      jump(bar,name + ' ' + time(a),Math.max(s.at,s.at+a-s.start-1),Math.min(s.until,s.at+b-s.start+1));
+    }
+  }
+  if(data.proxies[s.source_id]){
+    link(bar,'未处理原段 ↗',data.proxies[s.source_id]+'#t='+s.start+','+s.end);
+  }
+  rows.push({box,article,segment,label});
+}
+el('remaining').onchange = update;
+el('all').onclick = ()=>play(0);
+el('back').onclick = ()=>play(movie.currentTime-5);
+el('next').onclick = ()=>play(Math.min(data.seconds,movie.currentTime+5));
+el('speed').onchange = e=>{movie.playbackRate = Number(e.target.value);};
+function track(){
+  const t = movie.currentTime;
+  if(stopAt !== null && t >= stopAt){movie.pause();stopAt = null;}
+  el('clock').textContent = time(t) + ' / ' + time(data.seconds);
+  for(const {article,segment:s} of rows){
+    article.classList.toggle('playing',s.keep && t >= s.at && t < s.until);
+  }
+}
+movie.ontimeupdate = track;
+if(data.edges.intro) jump(el('settings'),'片头淡入 '+data.edges.intro+' 秒',0,data.edges.intro+2);
+if(data.edges.outro) jump(el('settings'),'片尾淡出 '+data.edges.outro+' 秒',data.seconds-data.edges.outro-2);
+if(data.subtitle_url) link(el('settings'),'核对字幕 ↗',data.subtitle_url);
+el('format').textContent = '目标 ' + data.size.join(' × ') + '　' + data.fps + ' fps　' +
+  ({none:'无字幕',burn:'烧录字幕',external:'旁挂字幕（预览未烧录）'})[data.subtitle];
+el('hash').textContent = state.edl_sha256.slice(0,16);
+el('export').onclick = ()=>{
+  update();
+  const blob = new Blob([JSON.stringify(state,null,2)],{type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'video-confirmation.json';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  el('hint').textContent = '导出清单含 ' + state.confirmed.length + ' 项确认，' + state.pending.length + ' 项待确认。';
+};
+update();
+track();
+</script>
+</html>

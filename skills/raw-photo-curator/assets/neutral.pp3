@@ -1,0 +1,49 @@
+[Version]
+Version=350
+
+[Exposure]
+Auto=false
+Compensation=0
+HighlightCompr=0
+ShadowCompr=0
+Contrast=0
+
+[White Balance]
+Enabled=true
+Setting=Camera
+Temperature=5500
+Green=1
+
+[Rotation]
+Degree=0
+
+[Crop]
+Enabled=false
+X=0
+Y=0
+W=0
+H=0
+FixedRatio=false
+Ratio=As Image
+
+[LensProfile]
+LcMode=none
+UseDistortion=false
+UseVignette=false
+UseCA=false
+
+[Vignetting Correction]
+Amount=0
+
+[Resize]
+Enabled=false
+AppliesTo=Cropped area
+Method=Lanczos
+DataSpecified=3
+Width=1600
+Height=1600
+LongEdge=1600
+AllowUpscaling=false
+
+[MetaData]
+Mode=0

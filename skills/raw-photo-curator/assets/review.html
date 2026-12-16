@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Media Studio · 照片联选</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#121617;--ink:#f4f2ea;--line:#354342;--muted:#b4c3bf;--mint:#a9e4d0}
+body{margin:auto;padding:0 clamp(14px,3vw,48px) 4rem;max-width:1650px;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:#121617fa;padding:1rem 0;border-bottom:1px solid var(--line)}
+.bar,.filters{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
+.filters{margin-top:.7rem;gap:.4rem}
+h1,h2{margin:0;font-size:1.2rem}h2{margin:1.7rem 0 .7rem;color:#d4e6df}
+h2 small{display:inline;margin-left:.5rem;font-weight:400}
+.spacer,output{margin-right:auto}output{color:var(--mint);font-variant-numeric:tabular-nums}
+button,input{font:inherit}button,input[type=search]{padding:.48rem .8rem;border-radius:6px;border:1px solid var(--line);background:#232c2b;color:var(--ink);cursor:pointer}
+button:hover,:focus-visible{outline:2px solid var(--mint);outline-offset:-2px}
+button:disabled{opacity:.5;cursor:default}
+button[aria-pressed=true],#export-btn{color:#101917;background:var(--mint);font-weight:600}
+input[type=search]{cursor:text;width:min(240px,100%)}input[type=checkbox]{accent-color:var(--mint);width:1.2rem;height:1.2rem;vertical-align:middle;margin:0 .4em 0 0}
+section{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(315px,100%),1fr));gap:1rem}
+article{border-radius:9px;background:#1d2424;overflow:hidden;border:2px solid transparent;content-visibility:auto;contain-intrinsic-size:auto 470px}
+article:has(:checked){border-color:var(--mint)}
+label{display:block;cursor:pointer;padding:.85rem;overflow-wrap:anywhere}
+.zoom,.missing{display:block;position:relative;width:100%;height:275px;background:#090b0b;border:0;border-radius:0;padding:0;cursor:zoom-in}
+.zoom img{display:block;width:100%;height:100%;object-fit:contain}
+.zoom span{position:absolute;bottom:8px;right:8px;background:#121617dd;font-size:12px;padding:3px 8px;border-radius:5px}
+.missing{display:grid;place-items:center;cursor:default}
+small,p{display:block;color:var(--muted);margin:.36rem 0}
+small{font-size:13px}code{color:#c2d2cc}b{color:var(--mint)}.reject{color:#ff907a}.candidate{color:#efc17a}
+#guide{margin-top:1rem}
+dialog{margin:0;width:100%;height:100%;max-width:none;max-height:none;padding:0;border:0;background:#090b0b;color:inherit}
+dialog[open]{display:flex;flex-direction:column}
+body:has(dialog[open]){overflow:hidden}
+dialog .bar,footer{padding:12px 2vw;background:#181e1e}
+#position{margin-right:auto}#frames{min-height:0;flex:1;display:flex;gap:2px}
+figure{margin:0;min-width:0;flex:1;display:flex;flex-direction:column}
+figcaption{text-align:center;padding:.4rem;overflow-wrap:anywhere;color:#d4e6df}
+.frame{display:grid;flex:1;min-height:0;place-items:center;overflow:auto}
+.frame img{display:block;width:100%;height:100%;min-width:0;min-height:0;object-fit:contain;cursor:zoom-in}
+#frames.full img{width:auto;height:auto;cursor:zoom-out}
+footer{text-align:center}footer small{margin:0}
+[hidden]{display:none!important}
+@media(max-width:760px){
+  header{padding:.55rem 0}.filters,.bar{gap:.35rem}button,input[type=search]{font-size:13px;padding:.4rem .5rem}
+  input[type=search]{order:2;width:100%}.filters .spacer{display:none}h1{font-size:1rem}output{font-size:13px}
+  #frames{flex-direction:column}figure{min-height:0}figcaption,footer{font-size:13px}#position{width:100%}
+}
+</style>
+<header>
+  <div class="bar">
+    <h1>照片联选</h1><output aria-live="polite"></output>
+    <input type="search" id="search" placeholder="文件名或编号，可用逗号分隔" aria-label="搜索文件名或编号">
+    <button id="export-btn">导出入选 JSON</button>
+  </div>
+  <nav class="filters" aria-label="筛选与快捷操作">
+    <button data-filter="all" aria-pressed="true">全部</button>
+    <button data-filter="keep">推荐保留</button>
+    <button data-filter="candidate">待定</button>
+    <button data-filter="reject">建议淘汰</button>
+    <button data-filter="selected">只看已选</button>
+    <span class="spacer"></span>
+    <button data-action="select-keep">勾选全部 keep</button>
+    <button data-action="clear-all">清空勾选</button>
+  </nav>
+</header>
+<p id="guide">点击图片放大，按 ← → 翻图，空格选片，按 F 固定一张作对比。连续画面按机型和拍摄间隔分组。评分仅供参考，未选照片会保留。关闭前请导出勾选结果。</p>
+<p id="empty" hidden>没有符合条件的照片，试试清空搜索或切换筛选。</p>
+<main><!--CARDS--></main>
+<dialog aria-labelledby="position">
+  <div class="bar">
+    <strong id="position"></strong>
+    <button id="prev">← 上一张</button><button id="next">下一张 →</button>
+    <button id="pin" aria-pressed="false">固定对比 F</button>
+    <button id="scale" aria-pressed="false">预览原大</button>
+    <button id="pick" aria-pressed="false">选入</button>
+    <button id="close">关闭</button>
+  </div>
+  <div id="frames">
+    <figure id="reference" hidden><figcaption></figcaption><div class="frame"><img alt=""></div></figure>
+    <figure id="current"><figcaption></figcaption><div class="frame"><img alt=""></div></figure>
+  </div>
+  <footer><span id="description"></span><small id="details"></small></footer>
+</dialog>
+<script>
+const $ = selector => document.querySelector(selector);
+const cards = [...document.querySelectorAll('main article')];
+const groups = [...document.querySelectorAll('main .group')];
+const box = card => card.querySelector('input');
+const chosen = () => [...document.querySelectorAll('main input:checked')].map(el => el.value);
+const dialog = $('dialog');
+let activeFilter = 'all', slides = [], index = 0, reference = null;
+function refresh() {
+  const queries = $('#search').value.toLowerCase().split(/[,，、]/).map(q => q.trim()).filter(Boolean);
+  let visible = 0;
+  for (const card of cards) {
+    const show = activeFilter === 'all' || (activeFilter === 'selected'
+      ? box(card).checked : card.dataset.rec === activeFilter);
+    const name = card.dataset.name.toLowerCase();
+    card.hidden = !show || (queries.length > 0 && !queries.some(q => name.includes(q) || box(card).value === q));
+    if (!card.hidden) visible++;
+  }
+  for (const group of groups) group.hidden = !group.querySelector('article:not([hidden])');
+  $('#empty').hidden = visible !== 0;
+  $('output').textContent = '已选 ' + chosen().length + ' / ' + cards.length + '　显示 ' + visible;
+}
+$('#search').oninput = refresh;
+$('main').onchange = refresh;
+$('.filters').onclick = event => {
+  const btn = event.target.closest('button');
+  if (!btn) return;
+  if (btn.dataset.filter) {
+    activeFilter = btn.dataset.filter;
+    for (const b of document.querySelectorAll('[data-filter]')) b.setAttribute('aria-pressed', b === btn);
+  } else if (btn.dataset.action === 'select-keep') {
+    for (const card of cards) if (card.dataset.rec === 'keep') box(card).checked = true;
+  } else if (btn.dataset.action === 'clear-all') {
+    for (const card of cards) box(card).checked = false;
+  }
+  refresh();
+};
+function frame(figure, card, title) {
+  const img = figure.querySelector('img');
+  img.src = card.querySelector('img').src;
+  img.alt = card.dataset.name;
+  figure.querySelector('figcaption').textContent = title + '　' + img.alt + '　' + card.querySelector('.taken').textContent;
+}
+function scale(full) {
+  $('#frames').classList.toggle('full', full);
+  $('#scale').setAttribute('aria-pressed', full);
+  $('#scale').textContent = full ? '适应窗口' : '预览原大';
+}
+function mark() {
+  const checked = box(slides[index]).checked;
+  $('#pick').setAttribute('aria-pressed', checked);
+  $('#pick').textContent = checked ? '已选入 ✓' : '选入';
+}
+function show() {
+  const card = slides[index];
+  $('#position').textContent = (index + 1) + ' / ' + slides.length + '　' + card.closest('.group').querySelector('h2').textContent;
+  $('#reference').hidden = !reference;
+  $('#pin').setAttribute('aria-pressed', !!reference);
+  $('#pin').textContent = reference ? '取消固定 F' : '固定对比 F';
+  $('#pin').disabled = slides.length < 2;
+  $('#prev').disabled = $('#next').disabled = slides.length < (reference ? 3 : 2);
+  frame($('#current'), card, '当前');
+  $('#description').textContent = card.querySelector('.note').textContent;
+  $('#details').textContent = card.querySelector('.params').textContent + '　·　空格勾选当前照片';
+  mark();
+}
+function step(delta) {
+  if (slides.length < 2) return;
+  do { index = (index + delta + slides.length) % slides.length; } while (slides[index] === reference);
+  show();
+}
+$('main').onclick = event => {
+  const btn = event.target.closest('.zoom');
+  if (!btn) return;
+  slides = cards.filter(c => !c.hidden && c.querySelector('img'));
+  index = slides.indexOf(btn.closest('article'));
+  reference = null;
+  scale(false);
+  show();
+  dialog.showModal();
+};
+$('#pin').onclick = () => {
+  if (reference) { reference = null; show(); return; }
+  reference = slides[index];
+  frame($('#reference'), reference, '固定');
+  step(index === slides.length - 1 ? -1 : 1);
+};
+$('#prev').onclick = () => step(-1);
+$('#next').onclick = () => step(1);
+$('#scale').onclick = () => scale(!$('#frames').classList.contains('full'));
+$('#frames').onclick = e => { if (e.target.tagName === 'IMG') $('#scale').click(); };
+$('#pick').onclick = () => {
+  const input = box(slides[index]);
+  input.checked = !input.checked;
+  mark();
+  refresh();
+};
+$('#close').onclick = () => dialog.close();
+dialog.onkeydown = e => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const key = {ArrowLeft: '#prev', ArrowRight: '#next', ' ': '#pick', f: '#pin', F: '#pin'}[e.key];
+  if (!key) return;
+  e.preventDefault();
+  if (!e.repeat || e.key.startsWith('Arrow')) $(key).click();
+};
+$('#export-btn').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({selected: chosen()}, null, 2)], {type:'application/json'}));
+  a.download = 'selection.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+refresh();
+</script>
+</html>
