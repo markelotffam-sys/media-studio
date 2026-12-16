@@ -32,25 +32,27 @@
 ```text
 shared-projects/media-studio/
 ├── SPEC.md                          # 本规格文档
-├── README.md                        # 安装、依赖说明与快速上手
+├── AGENTS.md                        # 给协作者与 AI Coding Agent 的仓库开发指引
+├── README.md                        # 概览、Skill 安装指引、CLI 用法与快速上手
 ├── LICENSE                          # MIT License
 ├── pyproject.toml                   # Python 3.10+ 包配置与 CLI 入口 `media-studio`
 ├── skills/
 │   ├── video-ingest-edit/
 │   │   ├── SKILL.md                 # 视频工作流 Skill 契约
-│   │   └── references/              # EDL schema 与跨设备规范化说明
+│   │   └── references/              # EDL schema、跨设备规范化与审片隐私检查说明
 │   └── raw-photo-curator/
 │       ├── SKILL.md                 # 照片选片与交互调色构图 Skill 契约
-│       └── assets/                  # 中性基础 .pp3 模板与本地 HTML 审片页模板
+│       └── assets/                  # 中性 .pp3、选片页与合并审片页 HTML 模板
 ├── src/
 │   └── media_studio/
 │       ├── __init__.py
 │       ├── cli.py                   # 统一 CLI 入口 (doctor, video ..., photo ..., workspace ...)
-│       ├── config.py                # 工作区路径与安全校验
+│       ├── common.py                # 子进程封装、批量 ExifTool、哈希与原子 JSON/文件写入
+│       ├── config.py                # 工作区路径与安全校验（含链接文件与路径越界防护）
 │       ├── doctor.py                # 外部依赖探测 (ffmpeg, ffprobe, exiftool, rawtherapee-cli, python packages)
 │       ├── workspace.py             # 01_inbox / 02_work / 03_output 初始化与安全清理
 │       ├── video/
-│       │   ├── ingest.py            # 只读导入、哈希去重、元数据解析与规范重命名
+│       │   ├── ingest.py            # 只读导入 / --source、哈希去重、元数据解析与规范重命名
 │       │   ├── analyze.py           # 代理视频、带时间戳关键帧拼图、静音/场景分析、字幕草稿钩子
 │       │   ├── timing.py            # 逐接点重叠及整数帧、采样点计算
 │       │   ├── privacy.py           # 动态遮罩与平滑消音
@@ -58,11 +60,16 @@ shared-projects/media-studio/
 │       │   ├── review.html          # 源码与 wheel 共用的页面模板
 │       │   └── render.py            # 按 edl.json 无损直切或规范化拼接、转场与字幕渲染
 │       └── photo/
-│           ├── index.py             # JPG+RAW 强成对绑定、EXIF 抽取、清晰度/曝光/连拍聚簇初筛
-│           ├── review.py            # 生成 1280px 审片图与本地静态 HTML 交互选片/确认页面
-│           ├── pp3.py               # .pp3 INI 配方读写（白平衡/曝光/高光/阴影/对比度/裁切/旋转）
-│           └── render.py            # 构图对比图绘制 + 调用 rawtherapee-cli 渲染试调预览与全分辨率导出
-└── tests/                           # 完整单元测试（外部重型 CLI 工具支持 mock 与条件跳过）
+│           ├── index.py             # JPG+RAW 强成对绑定、批量 EXIF 抽取、清晰度/曝光/连拍聚簇初筛
+│           ├── review.py            # 1280px 审片图与支持千张级大相册的交互选片页（<=80 内嵌，>80 相对路径）
+│           ├── pages.py             # 多张合并的构图确认页 (`crop-review`) 与 RAW 试调对比页 (`tune-review`)
+│           ├── decisions.py         # 语义摘要版本绑定、分批确认与 `import-decisions` 决定导入
+│           ├── pp3.py               # .pp3 INI 配方读写与严格合成（基线→预设→分组→覆盖→几何）
+│           ├── render.py            # 逆时针正向旋转构图预览 + RawTherapee 实测/缓存有效画幅与试调
+│           ├── verification.py      # 增量导出跳过、防覆盖冲突保护、EXIF/尺寸/双哈希验收 (`export_verification.json`)
+│           ├── delivery.py          # 原名/消歧命名 (`source` / `source-id` / `id`)、`manifest.csv`、校验 ZIP 与可选画廊
+│           └── stats.py             # 各阶段耗时、实测/缓存命中与增量计数 (`photo_stats.json`)
+└── tests/                           # 完整单元测试（含 video/workspace 与 P0/P1 photo 合成回归测试）
 ```
 
 ### 2.2 统一素材流转目录（固定存放地点，用完即删）
@@ -111,25 +118,21 @@ shared-projects/media-studio/
    - 输出到 `03_output/video/`，`render_report.json` 记录实际命令和校验结果。规范化时另存滤镜图文本、脚本摘要、帧数、计划音频采样数和各段位置。临时脚本随本次调用清理。最终交付前依[审片与隐私检查](skills/video-ingest-edit/references/review-privacy.md) 复看全分辨率成片。
 
 ### 3.3 照片工作流（`raw-photo-curator`）
-1. **JPG+RAW 成对索引与初筛（`media-studio photo index`）**：
-   - 扫描 `01_inbox` 中的照片，识别主流相机 RAW（`.arw`, `.cr2`, `.cr3`, `.nef`, `.raf`, `.orf`, `.rw2`, `.dng`, `.pef`）与 `.jpg/.jpeg`。
-   - 按 `目录+基名`（及 EXIF 拍摄时间回退）强绑定成对，建立 `02_work/photo/photo_index.json`（标明 `paired` / `raw_only` / `jpg_only`）。
-   - 自动抽取预览图（优先机内 JPG，其次提取 RAW 内嵌预览）并缩放为 `1280px` 审片图存入 `02_work/photo/previews/`。
-   - 若可用 OpenCV/Pillow，计算本地确定性质量指标：清晰度分数（Laplacian 方差）、直方图高光溢出与死黑比例、按时间阈值（如 2 秒内）连拍聚簇 `burst_group_id`。
-2. **本地交互审片页生成（`media-studio photo review-page`）**：
-   - 生成单文件静态 HTML 页面（`02_work/photo/review.html`），按连拍分组展示缩略图、EXIF（焦距/光圈/快门/ISO）、清晰度与曝光告警标签、AI 推荐标签（`keep` / `candidate` / `reject`）及理由。
-   - 用户可在页面上勾选最终入选照片并导出勾选 JSON（或直接把选定 ID 回填 `session.json`）。
-3. **交互式构图与调色（`media-studio photo crop-preview` / `tune`）**：
-   - **构图预览**：输入目标照片 ID、裁切框（归一化 `[x, y, w, h]`）、旋转拉直角度 `angle` 及目标比例，生成左（原图+三分线+裁切框叠加）右（裁切后效果）对比预览图，供用户确认或微调。
-   - **`.pp3` 配方管理**：通过 `ConfigParser`（保持键名大小写与 RawTherapee INI 兼容）精确读写中性基础 `.pp3` 模板中的常用保真参数：
-     - `[Exposure]`（曝光补偿、高光压缩、阴影恢复、对比度）
-     - `[White Balance]`（色温、色调）
-     - `[Rotation]`（拉直角度）
-     - `[Crop]`（启用、坐标 `X/Y/W/H`、比例）
-     - `[LensProfile]` / `[Vignetting]` 等镜头基础校正（按需启用）
-   - **试调预览**：调用 `rawtherapee-cli` 按当前 `.pp3` 从**原始 RAW** 导出 `1600px` 试调图，与机内直出 JPG 并排展示（或在 HTML 对比页中支持滑块对比），供用户逐张/逐组确认微调。
-4. **定稿批量导出（`media-studio photo export`）**：
-   - 仅对 `session.json` 中标记定稿的照片，调用 `rawtherapee-cli` 从原始 RAW 输出全分辨率成片（支持 `jpg` 质量 95 或 `tiff` 16-bit）到 `03_output/photo/`，并将对应最终 `.pp3` 一并复制到 `03_output/photo/` 留档（确保保留 EXIF）。
+1. **JPG+RAW 成对索引与初筛（`media-studio photo index [--source DIR]`）**：
+   - 扫描 `01_inbox` 或外部只读目录（`--source DIR`，全程不修改/复制原片），识别主流相机 RAW（`.arw`, `.cr2`, `.cr3`, `.nef`, `.raf`, `.orf`, `.rw2`, `.dng`, `.pef`）与 `.jpg/.jpeg`。
+   - 按 `目录+基名`（及 EXIF 拍摄时间回退）强绑定成对，建立 `02_work/photo/photo_index.json`（标明 `paired` / `raw_only` / `jpg_only` 及 `source_root`）。
+   - 批量调用 ExifTool 抽取拍摄信息与 RAW 内嵌预览，多线程缩放生成 `1280px` 审片图存入 `02_work/photo/previews/`，计算本地确定性质量指标（清晰度、高光/暗部比例）与 2 秒阈值连拍聚簇 `burst_group_id`。
+2. **本地交互审片页生成（`media-studio photo review-page [--selection PATH]`）**：
+   - 生成交互选片页面（`02_work/photo/review.html`），按连拍分组展示缩略图、EXIF、质量评分、建议标签（`keep` / `candidate` / `reject`）及筛选/快捷键操作。
+   - 80 张以内预览图 Base64 内嵌于 HTML，超过 80 张的大相册自动改为引用同级 `previews/` 相对路径 + 懒加载，保证千张级相册在浏览器秒开不卡顿。
+   - 用户导出勾选 JSON 并回传导入 `session.json`（不自动定稿）。
+3. **交互式构图、合并审片与 RAW 试调（`crop-preview` / `crop-review` / `tune` / `tune-review` / `import-decisions`）**：
+   - **构图与合并确认**：`crop-preview` 采用“先 EXIF 摆正、再围绕图心**逆时针为正**”的统一旋转约定与归一化坐标生成三分线对比图；`crop-review` 将多张（支持按 `--groups` 分组）构图建议汇聚为一页交互审核，导出 `crop_decisions.json` 经 `import-decisions` 语义摘要校验并写入已确认几何。
+   - **真实画幅探测与缓存**：首次按像素裁切时自动通过 `rawtherapee-cli` 中性实测实际定向输出宽高并按 RAW 哈希及引擎版本缓存在 `02_work/photo/dimensions/`（区分 `measured` / `inferred` / `override`），避免把传感器原始尺寸误当作显影画幅。
+   - **`.pp3` 配方合成与高频参数**：`tune` 从中性基线开始，严格按 `中性基线 → --preset 预设 → 分组参数（含曝光/高光压缩/阴影/对比度/色温色调/亮度与细节降噪/饱和度/高光恢复/锐化/镜头校正） → --overrides 单张例外 → 已确认几何 → 试调缩放` 合成（支持 `--reset-style` / `--original`），生成 `1600px` RAW 试调对比图；`tune-review` 提供同构图多图对比审批并导出 `tone_decisions.json`。
+4. **增量验证导出与交付（`media-studio photo export`）**：
+   - 仅对 `session.json` 中已就当前试调版本明确批准定稿的照片，调用 `rawtherapee-cli` 从原始 RAW 输出全分辨率成片（质量 95 的 `.jpg` 或 16-bit `.tiff`）与原尺寸 `.pp3` 至 `03_output/photo/`。
+   - 支持 `--name id|source|source-id`（自动处理 Windows 非法名、大小写冲突与多卡重号消歧）、断点续跑与增量跳过（已验收且源/配方/规格/目标哈希未变时跳过重显影）、完整像素解码与 EXIF/亚秒时间自动核验（写入 `02_work/photo/export_verification.json` 与 `photo_stats.json`），以及可选 `--csv` 清单、`--zip`（先写临时包并逐条核对 SHA-256）和 `--gallery`（相对路径懒加载成片画廊 `index.html`）。
 
 ---
 

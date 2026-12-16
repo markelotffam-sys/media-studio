@@ -1,6 +1,58 @@
 # Media Studio
 
-在本机整理视频和成对的相机照片。脚本保留原片，剪辑决定由人审核，RAW 显影只交给 RawTherapee。不会生成、重绘、扩图、美颜、AI 超分或 AI 补帧。
+> **Local-first, source-preserving video editing & RAW photo curation CLI + Agent Skills**  
+> 本机优先、忠于原片的音视频整理剪辑与相机 RAW 联选显影工作台（含可移植给 AI Agent 的双技能包）。
+
+<details>
+<summary>English Overview (for international users & coding agents)</summary>
+
+**Media Studio** is a deterministic local media workflow toolkit designed for both humans and AI agents (Codex, Claude Code, Antigravity, Cursor).
+
+- **Multi-source Video Editing (`video-ingest-edit`)**: Import or read-only reference clips from phones, AI glasses, and cameras; normalize clocks & device tags; generate low-res proxies, 5×4 timestamp contact sheets, and local Whisper subtitles; review cut proposals, transitions, blur masks, and mutes in a browser HTML timeline; export lossless cuts or normalized H.264/H.265/ProRes renders via FFmpeg.
+- **RAW + JPG Photo Curation (`raw-photo-curator`)**: Pair RAW and JPEG files (`01_inbox/` or read-only `--source DIR`), browse local filterable contact sheets (supports 1,000+ photos with relative lazy previews), co-review crops (CCW-positive angles) and RawTherapee `.pp3` trial renders in merged HTML review pages, and incrementally export verified full-res JPG/TIFFs + PP3 recipes, CSV manifests, SHA-256 verified ZIPs, and optional lazy-loaded galleries.
+- **Strict Non-Generative Policy**: Original files remain read-only; no AI frame interpolation, upscaling, beautification, inpainting, or generative pixel edits.
+- **For AI Contributors**: See [AGENTS.md](AGENTS.md) and [SPEC.md](SPEC.md).
+
+</details>
+
+## 项目定位与工作流
+
+在本地整理手机、AI 眼镜、相机拍出来的视频与 `JPG + RAW` 成对照片。所有原片只读保护，剪辑与构图决定由人工在本地网页中审核，RAW 显影只交给开源引擎 `rawtherapee-cli`。**不做生成式重绘、扩图、美颜、AI 超分或 AI 补帧。**
+
+```text
+[01_inbox/ 或外部 --source 只读目录]
+        │
+        ├─▶ 1. 索引与线索分析 (photo index / video ingest + analyze)
+        │      生成缩略预览、EXIF/时间线、5×4 时间戳拼图、草稿提案
+        │
+        ├─▶ 2. 本地交互网页审片 (review.html / crop_review.html / tune_review.html)
+        │      人机逐项勾选、对比原片与效果、导出确认 JSON (import-decisions)
+        │
+        └─▶ 3. 高保真确定性输出 (03_output/)
+               ├─ 视频：FFmpeg 无损直切或跨设备规范化拼接 (+ 局部模糊/消音/字幕)
+               └─ 照片：RawTherapee 从原始 RAW 全分辨率显影 (+ .pp3 / CSV / ZIP / 画廊)
+```
+
+## 给 AI Agent 安装 Skill（可选，强烈推荐）
+
+仓库内自带两套标准 Agent Skills，可直接复制进你的 AI 工具技能目录（支持 Claude Code / Codex / Antigravity / Cursor 等）：
+
+- 视频工作流：[skills/video-ingest-edit](skills/video-ingest-edit/SKILL.md)
+- 照片工作流：[skills/raw-photo-curator](skills/raw-photo-curator/SKILL.md)
+
+确保当前环境已安装 `media-studio` CLI 后，把 `skills/` 下的两个目录整体复制到你的 Agent 技能目录（例如 `~/.agents/skills/` 或 `~/.claude/skills/`）：
+
+```powershell
+# Windows PowerShell 示例（按你使用的 Agent 技能根目录调整目标路径）
+Copy-Item .\skills\video-ingest-edit  "$HOME\.agents\skills\video-ingest-edit"  -Recurse -Force
+Copy-Item .\skills\raw-photo-curator  "$HOME\.agents\skills\raw-photo-curator"  -Recurse -Force
+```
+
+装好后无需背命令，直接用自然语言配合技能名即可驱动完整流程，例如：
+- **整理剪辑视频**：`用 video-ingest-edit 帮我整理并剪辑这批素材，按第一视角 POV 连贯节奏保留过程，遇车牌或手机屏幕优先打码，先出审片页给我确认。`
+- **选片与 RAW 调色**：`用 raw-photo-curator 对 "你的外部相册路径" 做只读索引并生成选片页，我挑完之后再逐组确认构图和 RawTherapee 试调效果。`
+
+> 给 AI 开发者/协作者看：仓库根目录的 [AGENTS.md](AGENTS.md) 说明了架构红线、模块分工与测试命令；[SPEC.md](SPEC.md) 记录了完整规格。
 
 ## 安装与路径
 
